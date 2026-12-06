@@ -43,6 +43,10 @@ let _searchVisible = false;
 let _searchQuery = '';
 let _searchDebounceTimer = null;
 let _activeGroupFilter = null; 
+/* 分组视图里的排序方式：default = 原顺序，used = 按使用次数从高到低 */
+let _cardSortMode = 'default';
+/* 字卡库翻页状态：容器 key -> 当前页（从 0 开始） */
+let _cardPages = {};
 
 const GROUP_COLORS = [
     '#FF6B6B','#FF8E53','#FFC542','#51CF66',
@@ -134,12 +138,62 @@ const ICONS = {
             width:18px;height:18px;border-radius:5px;flex-shrink:0;margin-top:1px;
             display:flex;align-items:center;justify-content:center;transition:all 0.15s;
         }
+        .rl-pager {
+            display:flex;align-items:center;justify-content:center;gap:12px;
+            padding:14px 6px 6px;
+        }
+        .rl-page-btn {
+            padding:6px 16px;border-radius:20px;border:1px solid var(--border-color);
+            background:var(--primary-bg);color:var(--text-primary);
+            font-size:12px;font-weight:600;font-family:var(--font-family);
+            cursor:pointer;transition:all 0.15s;
+        }
+        .rl-page-btn:hover:not(:disabled) {
+            border-color:var(--accent-color);color:var(--accent-color);
+        }
+        .rl-page-btn:disabled { opacity:0.3;cursor:default; }
+        .rl-page-info { font-size:11.5px;color:var(--text-secondary);letter-spacing:0.2px; }
+        .rl-page-info strong { color:var(--text-primary);font-weight:700; }
+        /* 字卡右下角使用次数 */
+        .rl-card.rl-card-col { flex-direction:column;align-items:stretch;padding-bottom:8px; }
+        .rl-card-main { display:flex;align-items:flex-start;width:100%;min-width:0; }
+        .rl-use-row { display:flex;justify-content:flex-end;align-items:center;margin-top:2px; }
+        .rl-use-cnt {
+            font-size:10px;line-height:1;letter-spacing:0.2px;white-space:nowrap;
+            color:var(--text-secondary);opacity:0.6;
+        }
+        .rl-use-cnt b { font-weight:600;font-size:10.5px; }
+        .rl-use-cnt.zero { opacity:0.26; }
     `;
     (document.head || document.documentElement).appendChild(s);
 })();
 
-function _renderListContentOnly() {
+/* 次数变动时只改角标文字：不重建列表，滚动位置和批量勾选都不受影响 */
+function _refreshCardUseBadges() {
     const list = document.getElementById('custom-replies-list');
+    if (!list || !window.CardUse || !window.CardUse.get) return;
+    const cards = list.querySelectorAll('.rl-card[data-card-text]');
+    if (!cards.length) return;
+    cards.forEach(card => {
+        const el = card.querySelector('.rl-use-cnt');
+        if (!el) return;
+        const n = window.CardUse.get(card.dataset.cardText);
+        el.className = 'rl-use-cnt' + (n > 0 ? '' : ' zero');
+        el.innerHTML = n > 0 ? '用过 <b>' + n + '</b> 次' : '用过 0 次';
+    });
+}
+
+/* 他会一直在后台用字卡，回复库开着的时候也要跟着动 */
+(function _wireCardUseWatch() {
+    if (!window.CardUse || !window.CardUse.subscribe) return;
+    let t = null;
+    window.CardUse.subscribe(() => {
+        if (t) return;
+        t = setTimeout(() => { t = null; _refreshCardUseBadges(); }, 300);
+    });
+})();
+
+function _renderListContentOnly() {    const list = document.getElementById('custom-replies-list');
     if (!list) return;
 
     const toolbar = document.getElementById('batch-ops-toolbar');
@@ -226,6 +280,7 @@ function renderReplyLibrary() {
                 _activeGroupFilter = null;
                 _searchVisible = false;
                 _searchQuery = '';
+                _cardPages = {};
                 renderReplyLibrary();
             });
         });
@@ -359,6 +414,19 @@ function _renderModernToolbar() {
         `;
     }
 
+    /* 点进某个分组后，才给排序开关：按使用次数 高→低 / 原顺序 */
+    let sortBarHtml = '';
+    if (isMainCustom && _activeGroupFilter !== null) {
+        const byUsed = _cardSortMode === 'used';
+        sortBarHtml = `
+            <div id="rl-sort-bar" style="display:flex;align-items:center;gap:6px;padding:7px 15px 0;">
+                <span style="font-size:11px;color:var(--text-secondary);opacity:0.7;letter-spacing:0.3px;">排序</span>
+                <div style="flex:1;"></div>
+                <button class="rl-sort-btn ${byUsed ? 'on' : ''}" data-sort="used">次数 高→低</button>
+                <button class="rl-sort-btn ${byUsed ? '' : 'on'}" data-sort="default">原顺序</button>
+            </div>`;
+    }
+
     let batchActionsHtml = '';
     if (_batchModeActive) {
         const showGroupBtn = hasGroupSupport;
@@ -422,6 +490,14 @@ function _renderModernToolbar() {
             .gfp-btn.gfp-active { background:var(--accent-color);border-color:var(--accent-color);color:#fff; }
             .gfp-btn.gfp-disabled { opacity:0.55; }
             .gfp-count { font-size:10px;opacity:0.7;margin-left:2px; }
+            .rl-sort-btn {
+                padding:4px 11px;border-radius:20px;border:1.5px solid var(--border-color);
+                background:var(--primary-bg);color:var(--text-secondary);
+                font-size:11.5px;cursor:pointer;font-family:var(--font-family);
+                transition:all 0.18s;white-space:nowrap;flex-shrink:0;
+            }
+            .rl-sort-btn:hover { border-color:var(--accent-color);color:var(--accent-color); }
+            .rl-sort-btn.on { background:var(--accent-color);border-color:var(--accent-color);color:#fff; }
             .toolbar-icon-btn {
                 width:34px;height:34px;border-radius:10px;border:1.5px solid var(--border-color);
                 background:var(--primary-bg);color:var(--text-secondary);cursor:pointer;
@@ -495,6 +571,8 @@ function _renderModernToolbar() {
 
         ${groupFilterHtml}
 
+        ${sortBarHtml}
+
         ${batchActionsHtml}
     `;
 
@@ -512,6 +590,7 @@ function _renderModernToolbar() {
                 clearTimeout(_searchDebounceTimer);
                 _searchDebounceTimer = setTimeout(() => {
                     _searchQuery = val;
+                    _cardPages = {};
                     _renderListContentOnly();
                 }, 300);
             };
@@ -519,16 +598,18 @@ function _renderModernToolbar() {
                 if (e.key === 'Enter') {
                     clearTimeout(_searchDebounceTimer);
                     _searchQuery = e.target.value;
+                    _cardPages = {};
                     _renderListContentOnly();
                 } else if (e.key === 'Escape') {
                     clearTimeout(_searchDebounceTimer);
                     _searchVisible = false;
                     _searchQuery = '';
+                    _cardPages = {};
                     renderReplyLibrary();
                 }
             };
         }
-        toolbar.querySelector('#tb-search-clear').onclick = () => { _searchVisible = false; _searchQuery = ''; renderReplyLibrary(); };
+        toolbar.querySelector('#tb-search-clear').onclick = () => { _searchVisible = false; _searchQuery = ''; _cardPages = {}; renderReplyLibrary(); };
     }
 
     if (hasGroupSupport) toolbar.querySelector('#tb-groups-btn')?.addEventListener('click', _showGroupManager);
@@ -574,6 +655,17 @@ function _renderModernToolbar() {
         btn.addEventListener('click', () => {
             const f = btn.dataset.filter;
             _activeGroupFilter = f === 'all' ? null : (f === 'ungrouped' ? 'ungrouped' : parseInt(f));
+            _cardPages = {};
+            renderReplyLibrary();
+        });
+    });
+
+    toolbar.querySelectorAll('.rl-sort-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const mode = btn.dataset.sort === 'used' ? 'used' : 'default';
+            if (_cardSortMode === mode) return;
+            _cardSortMode = mode;
+            _cardPages = {};
             renderReplyLibrary();
         });
     });
@@ -619,6 +711,7 @@ function _renderModernToolbar() {
                 showNotification(`已删除 ${indices.length} 个贴纸`, 'success');
             } else {
                 const deletedTexts = indices.map(i => customReplies[i]);
+                if (window.CardUse) window.CardUse.forget(deletedTexts);
                 indices.forEach(i => customReplies.splice(i, 1));
                 if (customReplyGroups) {
                     customReplyGroups.forEach(g => {
@@ -676,7 +769,7 @@ function _renderCardViewWithGroups(list, items) {
         if (ungrouped.length === 0) {
             list.innerHTML = renderEmptyState('所有内容均已分组');
         } else {
-            _renderCardList(list, ungrouped, disabledSet);
+            _renderCardList(list, _sortedByUse(ungrouped), disabledSet);
         }
     } else {
         const g = groups.find(g => g.id === _activeGroupFilter);
@@ -685,9 +778,22 @@ function _renderCardViewWithGroups(list, items) {
         if (filtered.length === 0) {
             list.innerHTML = renderEmptyState('此分组暂无内容');
         } else {
-            _renderCardList(list, filtered, disabledSet);
+            _renderCardList(list, _sortedByUse(filtered), disabledSet);
         }
     }
+}
+
+/** 分组视图排序：按被用过的次数从高到低，次数相同就按原来的先后 */
+function _sortedByUse(itemsWithIdx) {
+    if (_cardSortMode !== 'used' || !(window.CardUse && window.CardUse.get)) return itemsWithIdx;
+    const cnt = t => window.CardUse.get(t) || 0;
+    return itemsWithIdx
+        .map((x, i) => ({ x, i }))
+        .sort((a, b) => {
+            const d = cnt(b.x.text) - cnt(a.x.text);
+            return d !== 0 ? d : a.i - b.i;
+        })
+        .map(o => o.x);
 }
 
 function _renderGroupBlock(list, group, groupItems, disabledSet, isUngrouped = false) {
@@ -775,39 +881,60 @@ function _renderGroupBlock(list, group, groupItems, disabledSet, isUngrouped = f
     });
 }
 
-const _CARD_PAGE_SIZE = 80; // 每次最多渲染 80 张，超过时追加"显示更多"
+const _CARD_PAGE_SIZE = 15; // 每页 15 张，翻页看，不再无限下拉
+
+/** 取某一容器当前页信息（自动把越界的页码拉回范围） */
+function _pageInfo(total, key, size) {
+    const pages = Math.max(1, Math.ceil(total / size));
+    let page = _cardPages[key] || 0;
+    if (page > pages - 1) page = pages - 1;
+    if (page < 0) page = 0;
+    _cardPages[key] = page;
+    return { page, pages, start: page * size };
+}
+
+/** 生成翻页条：上一页 / 第 x / y 页 · 共 n 张 / 下一页 */
+function _appendPager(container, key, page, pages, total, unit) {
+    if (pages <= 1) return;
+    const nav = document.createElement('div');
+    nav.className = 'rl-pager';
+    nav.innerHTML = `
+        <button class="rl-page-btn" data-act="prev" ${page === 0 ? 'disabled' : ''}>上一页</button>
+        <span class="rl-page-info">第 <strong>${page + 1}</strong> / ${pages} 页 · 共 ${total} ${unit || '张'}</span>
+        <button class="rl-page-btn" data-act="next" ${page === pages - 1 ? 'disabled' : ''}>下一页</button>
+    `;
+    nav.querySelector('[data-act="prev"]').onclick = () => {
+        if (page <= 0) return;
+        _cardPages[key] = page - 1;
+        renderReplyLibrary();
+    };
+    nav.querySelector('[data-act="next"]').onclick = () => {
+        if (page >= pages - 1) return;
+        _cardPages[key] = page + 1;
+        renderReplyLibrary();
+    };
+    container.appendChild(nav);
+}
 
 function _renderCardList(container, itemsWithIdx, disabledSet) {
     const total = itemsWithIdx.length;
-    const toRender = itemsWithIdx.slice(0, _CARD_PAGE_SIZE);
-    const remaining = total - toRender.length;
+    const key = container.id || 'flat';
+    const { page, pages, start } = _pageInfo(total, key, _CARD_PAGE_SIZE);
+    const slice = itemsWithIdx.slice(start, start + _CARD_PAGE_SIZE);
 
     const frag = document.createDocumentFragment();
-    toRender.forEach(({ text, idx }) => {
+    slice.forEach(({ text, idx }) => {
         frag.appendChild(_createCard(text, idx, disabledSet));
     });
-
-    if (remaining > 0) {
-        const btn = document.createElement('button');
-        btn.style.cssText = 'width:100%;padding:10px;margin-top:4px;border:1.5px dashed var(--border-color);border-radius:12px;background:transparent;color:var(--text-secondary);font-size:12px;cursor:pointer;font-family:var(--font-family);';
-        btn.textContent = `显示剩余 ${remaining} 条`;
-        btn.onclick = () => {
-            btn.remove();
-            const moreFrag = document.createDocumentFragment();
-            itemsWithIdx.slice(_CARD_PAGE_SIZE).forEach(({ text, idx }) => {
-                moreFrag.appendChild(_createCard(text, idx, disabledSet));
-            });
-            container.appendChild(moreFrag);
-        };
-        frag.appendChild(btn);
-    }
-
     container.appendChild(frag);
+
+    _appendPager(container, key, page, pages, total, '张');
 }
 
 function _createCard(item, index, disabledSet) {
     const div = document.createElement('div');
-    div.className = 'rl-card';
+    div.className = 'rl-card rl-card-col';
+    if (typeof item === 'string') div.dataset.cardText = item;
     const isDisabled = disabledSet && disabledSet.has(item);
     const isSelected = _batchSelectedIndices.has(index);
 
@@ -851,21 +978,28 @@ function _createCard(item, index, disabledSet) {
         </span>`;
     })();
 
+    /* 右下角：这张字卡被 TA 用过多少次 */
+    const useCount = (window.CardUse && window.CardUse.get) ? window.CardUse.get(item) : 0;
+    const useBadge = `<div class="rl-use-row"><span class="rl-use-cnt${useCount > 0 ? '' : ' zero'}">${useCount > 0 ? '用过 <b>' + useCount + '</b> 次' : '用过 0 次'}</span></div>`;
+
     if (_batchModeActive) {
         div.style.cssText = 'cursor:pointer;';
-        div.className = 'rl-card' + (isSelected ? ' rl-selected' : '');
+        div.className = 'rl-card rl-card-col' + (isSelected ? ' rl-selected' : '');
         div.innerHTML = `
-            <div class="rl-batch-check" style="
-                border:1.5px solid ${isSelected ? 'var(--accent-color)' : 'var(--border-color)'};
-                background:${isSelected ? 'var(--accent-color)' : 'transparent'};
-            ">
-                ${isSelected ? `<svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M2 5l2.5 2.5L8 3" stroke="white" stroke-width="1.5" stroke-linecap="round"/></svg>` : ''}
+            <div class="rl-card-main">
+                <div class="rl-batch-check" style="
+                    border:1.5px solid ${isSelected ? 'var(--accent-color)' : 'var(--border-color)'};
+                    background:${isSelected ? 'var(--accent-color)' : 'transparent'};
+                ">
+                    ${isSelected ? `<svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M2 5l2.5 2.5L8 3" stroke="white" stroke-width="1.5" stroke-linecap="round"/></svg>` : ''}
+                </div>
+                <div style="flex:1;min-width:0;${isDisabled ? 'opacity:0.4;' : ''}${scoreNotKeep ? 'opacity:0.55;' : ''}">
+                    ${displayText}
+                    ${groupBadge}
+                    ${scoreBadge}
+                </div>
             </div>
-            <div style="flex:1;min-width:0;${isDisabled ? 'opacity:0.4;' : ''}${scoreNotKeep ? 'opacity:0.55;' : ''}">
-                ${displayText}
-                ${groupBadge}
-                ${scoreBadge}
-            </div>
+            ${useBadge}
         `;
         div.addEventListener('click', () => {
             if (_batchSelectedIndices.has(index)) _batchSelectedIndices.delete(index);
@@ -876,24 +1010,27 @@ function _createCard(item, index, disabledSet) {
     }
 
     div.innerHTML = `
-        <div style="flex:1;min-width:0;${isDisabled ? 'opacity:0.4;text-decoration:line-through;' : ''}">
-            ${displayText}
-            ${groupBadge}
+        <div class="rl-card-main">
+            <div style="flex:1;min-width:0;${isDisabled ? 'opacity:0.4;text-decoration:line-through;' : ''}">
+                ${displayText}
+                ${groupBadge}
+            </div>
+            <div class="rl-card-actions">
+                <button class="rl-act-btn ${isDisabled ? 'active' : ''}" data-action="disable" title="${isDisabled ? '启用' : '屏蔽'}">
+                    ${isDisabled ? ICONS.eye : ICONS.eyeOff}
+                </button>
+                <button class="rl-act-btn" data-action="tag" title="分组">
+                    ${ICONS.tag}
+                </button>
+                <button class="rl-act-btn" data-action="edit" title="编辑">
+                    ${ICONS.edit}
+                </button>
+                <button class="rl-act-btn danger" data-action="delete" title="删除">
+                    ${ICONS.trash}
+                </button>
+            </div>
         </div>
-        <div class="rl-card-actions">
-            <button class="rl-act-btn ${isDisabled ? 'active' : ''}" data-action="disable" title="${isDisabled ? '启用' : '屏蔽'}">
-                ${isDisabled ? ICONS.eye : ICONS.eyeOff}
-            </button>
-            <button class="rl-act-btn" data-action="tag" title="分组">
-                ${ICONS.tag}
-            </button>
-            <button class="rl-act-btn" data-action="edit" title="编辑">
-                ${ICONS.edit}
-            </button>
-            <button class="rl-act-btn danger" data-action="delete" title="删除">
-                ${ICONS.trash}
-            </button>
-        </div>
+        ${useBadge}
     `;
 
     div.querySelector('[data-action="delete"]').onclick = (e) => { e.stopPropagation(); deleteItem(index); };
@@ -916,7 +1053,11 @@ function _renderAtmosphereList(list, items) {
         fishing:  new Map(customFishing.map((r,i)  => [r, i])),
     };
     const frag = document.createDocumentFragment();
-    items.forEach((item, idx) => {
+    const _atmoTotal = items.length;
+    const _atmoKey = 'atmo-' + currentSubTab;
+    const { page: _atmoPage, pages: _atmoPages, start: _atmoStart } = _pageInfo(_atmoTotal, _atmoKey, 20);
+    items.slice(_atmoStart, _atmoStart + 20).forEach((item, offset) => {
+        const idx = _atmoStart + offset;
         const realIdx = (indexMaps[currentSubTab] || { get: () => idx }).get(item) ?? idx;
         const div = document.createElement('div');
         div.className = 'custom-reply-item';
@@ -932,6 +1073,7 @@ function _renderAtmosphereList(list, items) {
         frag.appendChild(div);
     });
     list.appendChild(frag);
+    _appendPager(list, _atmoKey, _atmoPage, _atmoPages, _atmoTotal, '条');
 }
 
 function _renderEmojiTab(list, itemsToRender) {
@@ -969,7 +1111,10 @@ function _renderEmojiTab(list, itemsToRender) {
 
 function _renderStickerTab(list, itemsToRender) {
     const disabledSet = _getDisabledStickerItemsSet();
-    itemsToRender.forEach((item, index) => {
+    const total = itemsToRender.length;
+    const { page, pages, start } = _pageInfo(total, 'stickers', 24);
+    itemsToRender.slice(start, start + 24).forEach((item, offset) => {
+        const index = start + offset;
         const div = document.createElement('div');
         const isDisabled = disabledSet.has(item);
         const isSelected = _batchModeActive && _batchSelectedIndices.has(index);
@@ -1002,7 +1147,9 @@ function _renderStickerTab(list, itemsToRender) {
         });
         list.appendChild(div);
     });
+    _appendPager(list, 'stickers', page, pages, total, '张');
 }
+
 function _getDisabledItemsSet() {
     try {
         const raw = localStorage.getItem('disabledReplyItems');
@@ -1107,6 +1254,7 @@ function _deleteLowScoreCards() {
     }
     if (!confirm(`删掉他不留的 ${drop.length} 张？`)) return;
     const deletedTexts = drop.map(i => customReplies[i]);
+    if (window.CardUse) window.CardUse.forget(deletedTexts);
     drop.forEach(i => customReplies.splice(i, 1));
     if (window.customReplyGroups) {
         window.customReplyGroups.forEach(g => {
@@ -1525,6 +1673,8 @@ function deleteItem(index) {
     if (!confirm('确定删除吗？')) return;
     const ctx = _getGroupCtx();
     const item = _tabHasGroups() ? ctx.items[index] : null;
+    const gone = (currentMajorTab === 'reply' && currentSubTab === 'custom') ? customReplies[index] : null;
+    if (gone && window.CardUse) window.CardUse.forget(gone);
     if (currentMajorTab === 'reply' && currentSubTab === 'custom') customReplies.splice(index, 1);
     else if (currentSubTab === 'pokes') customPokes.splice(index, 1);
     else if (currentSubTab === 'statuses') customStatuses.splice(index, 1);
@@ -1552,6 +1702,9 @@ function editItem(index, oldText) {
         newText = prompt('修改内容:', oldText);
     }
     if (newText === null || newText.trim() === '') return;
+    if (currentMajorTab === 'reply' && currentSubTab === 'custom' && window.CardUse) {
+        window.CardUse.rename(oldText, newText.trim());
+    }
     if (_tabHasGroups()) {
         const ctx = _getGroupCtx();
         if (ctx.groups) {
@@ -1561,8 +1714,7 @@ function editItem(index, oldText) {
         }
     }
     if (currentMajorTab === 'reply' && currentSubTab === 'custom') customReplies[index] = newText.trim();
-    else if (currentSubTab === 'pokes') customPokes[index] = newText.trim();
-    else if (currentSubTab === 'statuses') customStatuses[index] = newText.trim();
+    else if (currentSubTab === 'pokes') customPokes[index] = newText.trim();    else if (currentSubTab === 'statuses') customStatuses[index] = newText.trim();
     else if (currentSubTab === 'mottos') customMottos[index] = newText.trim();
     else if (currentSubTab === 'intros') customIntros[index] = newText.trim();
     else if (currentSubTab === 'mood') customMoods[index] = newText.trim();
@@ -2376,6 +2528,7 @@ function initReplyLibraryListeners() {
             _searchVisible = false;
             _searchQuery = '';
             _activeGroupFilter = null;
+            _cardPages = {};
             // 确保公告面板隐藏、列表区域显示
             const annPanel = document.getElementById('announcement-panel');
             const listArea = document.getElementById('custom-replies-list');
