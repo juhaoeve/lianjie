@@ -1,4 +1,10 @@
 document.addEventListener('DOMContentLoaded', async () => {
+    /* 先把大仓库读起来（localStorage 满时大件都存那边），
+       读完再初始化，免得读到一半只有半个存档 */
+    try {
+        if (window.CxBig && window.CxBig.ready) await window.CxBig.ready();
+    } catch (e) { console.warn('[big-store] 准备失败', e); }
+
     const loaderBar = document.getElementById('loader-tech-bar');
     const welcomeSubtitle = document.querySelector('.welcome-subtitle-scramble');
     const welcomeScreen = document.getElementById('welcome-animation');
