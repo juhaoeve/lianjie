@@ -71,16 +71,20 @@
         })[c]);
     }
 
+    /* 主页外观是这台设备的，不跟人走：换梦角只该换名字和照片 */
+    function sharedKey(name) {
+        try { if (window.CxShared && typeof CxShared.adopt === 'function') return CxShared.adopt(name); } catch (e) { }
+        return (window.APP_PREFIX || 'CHAT_APP_V3_') + 'SHARED_' + name;
+    }
+
     function storageKey() {
-        try {
-            return getStorageKey(STORE_KEY);
-        } catch (e) {
-            return (window.APP_PREFIX || 'CHAT_APP_V3_') + STORE_KEY;
-        }
+        return sharedKey(STORE_KEY);
     }
 
     async function loadDate() {
         try {
+            /* 第一次拿到共享键时，把任意一个会话里的旧日期搬过来 */
+            try { if (window.CxShared && CxShared.adoptLA) await CxShared.adoptLA(STORE_KEY); } catch (e) { }
             const v = await localforage.getItem(storageKey());
             if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v)) togetherDate = v;
         } catch (e) {
@@ -99,11 +103,7 @@
 
     /* ---------------- 自定义图标 ---------------- */
     function iconsKey() {
-        try {
-            return getStorageKey('homeIcons');
-        } catch (e) {
-            return (window.APP_PREFIX || 'CHAT_APP_V3_') + 'homeIcons';
-        }
+        return sharedKey('homeIcons');
     }
 
     function loadIcons() {
@@ -158,11 +158,7 @@
 
     /* ---------------- 主页背景 ---------------- */
     function bgKey() {
-        try {
-            return getStorageKey('homeBg');
-        } catch (e) {
-            return (window.APP_PREFIX || 'CHAT_APP_V3_') + 'homeBg';
-        }
+        return sharedKey('homeBg');
     }
 
     function loadBg() {
@@ -175,12 +171,18 @@
         /* 大图可能被放进了 IndexedDB：先拿小图占位，再异步换成大图 */
         try {
             if (typeof localforage !== 'undefined') {
-                localforage.getItem(bgKey() + '_big').then((v) => {
-                    if (typeof v === 'string' && v.indexOf('data:image') === 0 && v !== bg) {
-                        bg = v;
-                        applyBg();
-                    }
-                }).catch(() => { });
+                (async function () {
+                    try {
+                        /* 共享键里没有就先去老会话键里搬一张（换过人的背景不会丢） */
+                        if (window.CxShared && CxShared.adoptLA) await CxShared.adoptLA('homeBg_big');
+                    } catch (e) { }
+                    localforage.getItem(bgKey() + '_big').then((v) => {
+                        if (typeof v === 'string' && v.indexOf('data:image') === 0 && v !== bg) {
+                            bg = v;
+                            applyBg();
+                        }
+                    }).catch(() => { });
+                })();
             }
         } catch (e) { }
     }
@@ -665,7 +667,7 @@
     let heroBgModal = null;
 
     function heroBgKey() {
-        try { return getStorageKey('homeHeroBg'); } catch (e) { return (window.APP_PREFIX || 'CHAT_APP_V3_') + 'homeHeroBg'; }
+        return sharedKey('homeHeroBg');
     }
 
     function loadHeroBg() {
@@ -676,12 +678,15 @@
         /* 大图可能在 IndexedDB 里：先占位再升级 */
         try {
             if (typeof localforage !== 'undefined') {
-                localforage.getItem(heroBgKey() + '_big').then((v) => {
-                    if (typeof v === 'string' && v.indexOf('data:image') === 0 && v !== heroBg) {
-                        heroBg = v;
-                        applyHeroBg();
-                    }
-                }).catch(() => { });
+                (async function () {
+                    try { if (window.CxShared && CxShared.adoptLA) await CxShared.adoptLA('homeHeroBg_big'); } catch (e) { }
+                    localforage.getItem(heroBgKey() + '_big').then((v) => {
+                        if (typeof v === 'string' && v.indexOf('data:image') === 0 && v !== heroBg) {
+                            heroBg = v;
+                            applyHeroBg();
+                        }
+                    }).catch(() => { });
+                })();
             }
         } catch (e) { }
     }
