@@ -15,8 +15,8 @@
 
     const APPS = [
         { key: 'chat', icon: 'fa-comment-dots', label: '聊天', action: () => openChatList() },
-        { key: 'profile', icon: 'fa-id-card', label: '他的档案', action: () => openPartnerProfile() },
-        { key: 'hisphone', icon: 'fa-mobile-screen-button', label: '他的手机', action: () => openHisPhone() },
+        { key: 'profile', icon: 'fa-id-card', label: '他的档案', action: () => personGate('profile', () => openPartnerProfile()) },
+        { key: 'hisphone', icon: 'fa-mobile-screen-button', label: '他的手机', action: () => personGate('hisphone', () => openHisPhone()) },
         { key: 'envelope', icon: 'fa-envelope-open-text', label: '信箱', action: () => triggerLegacy('envelope-function') },
         { key: 'moments', icon: 'fa-camera-retro', label: '朋友圈', action: () => openMoments() },
         { key: 'music', icon: 'fa-music', label: '音乐', action: () => openMusicRoom() },
@@ -24,7 +24,7 @@
         { key: 'game', icon: 'fa-gamepad', label: '游戏', action: () => openGameRoom() },
         { key: 'calendar', icon: 'fa-calendar-days', label: '日历', action: () => triggerLegacy('mood-function') },
         { key: 'anniversary', icon: 'fa-heart', label: '纪念日', action: () => triggerLegacy('anniversary-function') },
-        { key: 'farm', icon: 'fa-tractor', label: '农场', action: () => openFarm() },
+        { key: 'farm', icon: 'fa-tractor', label: '农场', action: () => personGate('farm', () => openFarm()) },
         { key: 'shop', icon: 'fa-store', label: '商城', action: () => openShop() },
         { key: 'mailbox', icon: 'fa-at', label: '邮箱', action: () => openMailbox() },
         { key: 'treasure', icon: 'fa-gem', label: '宝贝', action: () => openTreasure() },
@@ -34,10 +34,165 @@
         { key: 'period', icon: 'fa-droplet', label: '经期', action: () => openTool('openPeriod') },
         { key: 'survey', icon: 'fa-clipboard-list', label: '问卷', action: () => openSurvey() },
         { key: 'typewriter', icon: 'fa-keyboard', label: '打字机', action: () => openTypewriter() },
-        { key: 'fish', icon: 'fa-mug-hot', label: '摸鱼', action: () => openHisApp('fish') },
-        { key: 'prob', icon: 'fa-sliders', label: '概率', action: () => openHisApp('prob') },
-        { key: 'timegap', icon: 'fa-clock', label: '时差', action: () => openTimeGap() }
+        { key: 'fish', icon: 'fa-mug-hot', label: '摸鱼', action: () => personGate('fish', () => openHisApp('fish')) },
+        { key: 'prob', icon: 'fa-sliders', label: '概率', action: () => personGate('prob', () => openHisApp('prob')) },
+        { key: 'timegap', icon: 'fa-clock', label: '时差', action: () => openTimeGap() },
+        { key: 'weather', icon: 'fa-cloud-sun', label: '他的天气', action: () => personGate('weather', () => openWeather()) }
     ];
+
+    /* 群里没有「他」：先选一个人，农场 / 他的手机 / 档案都算在这个人身上 */
+    async function personGate(key, fn) {
+        if (!(window.cxIsGroup && window.cxIsGroup())) { fn(); return; }
+        let mem = (window.cxFocusMember && window.cxFocusMember()) || null;
+        if (!mem) {
+            mem = await window.cxPickMember('这是对谁的？', '群只是一个地方，这些要落到具体的某个人身上');
+            if (!mem) return;
+            try { renderHero(); } catch (e) { }
+        }
+        fn();
+    }
+
+    /* 主页显示谁：跟聊天对象分开存，切主页不动聊天 */
+    function readHomeOwner() {
+        try {
+            const raw = localStorage.getItem('cxHomeOwner');
+            if (!raw) return null;
+            const o = JSON.parse(raw);
+            return (o && o.name) ? o : null;
+        } catch (e) { return null; }
+    }
+
+    /* 头像存在 <前缀><sid>_partnerAvatar 里，不在 chatSettings 里；
+       当前这个会话还可能只在内存的 settings 里，没落盘 */
+    async function partnerAvatarOf(sid) {
+        if (!sid) return '';
+        try {
+            if (typeof SESSION_ID !== 'undefined' && sid === SESSION_ID
+                && typeof settings !== 'undefined' && settings && settings.partnerAvatar) {
+                return settings.partnerAvatar;
+            }
+        } catch (e) { }
+        const PFX = window.APP_PREFIX || 'CHAT_APP_V3_';
+        try {
+            const av = await localforage.getItem(PFX + sid + '_partnerAvatar');
+            if (av) return av;
+        } catch (e) { }
+        try {
+            const st = await localforage.getItem(PFX + sid + '_chatSettings');
+            return (st && st.partnerAvatar) || '';
+        } catch (e) { return ''; }
+    }
+
+    /* 切完发现手里没头像，就去库里补一次，补到了再画一遍 */
+    let ownerAvatarTrying = '';
+    let ownerAvatarLastTry = 0;
+    function healOwnerAvatar() {
+        const o = readHomeOwner();
+        if (!o || o.avatar || !o.sid) return;
+        if (ownerAvatarTrying === o.sid) return;
+        if (Date.now() - ownerAvatarLastTry < 8000) return;
+        ownerAvatarLastTry = Date.now();
+        ownerAvatarTrying = o.sid;
+        partnerAvatarOf(o.sid).then(av => {
+            ownerAvatarTrying = '';
+            if (!av) return;
+            const cur = readHomeOwner();
+            if (!cur || cur.sid !== o.sid || cur.avatar) return;
+            cur.avatar = av;
+            try { localStorage.setItem('cxHomeOwner', JSON.stringify(cur)); } catch (e) { }
+            try { renderHero(); } catch (e) { }
+        }).catch(() => { ownerAvatarTrying = ''; });
+    }
+
+    function setHomeOwner(o) {
+        try {
+            if (!o || !o.name) localStorage.removeItem('cxHomeOwner');
+            else localStorage.setItem('cxHomeOwner', JSON.stringify({ sid: o.sid || '', name: o.name, avatar: o.avatar || '' }));
+        } catch (e) { }
+        if (o && o.name && !o.avatar && o.sid) healOwnerAvatar();
+        /* 主页上所有跟人有关的东西一起换：名字、照片、工作、档案、手机、宝贝、摸鱼、时差、天气 */
+        try { renderHero(); } catch (e) { }
+        try { renderGrid(); } catch (e) { }
+        try { if (typeof refreshWidgets === 'function') refreshWidgets(); } catch (e) { }
+        try { if (document.getElementById('cxw-card')) renderWeather(); } catch (e) { }
+        if (typeof window.showNotification === 'function') {
+            window.showNotification(o && o.name ? `主页已换成「${o.name}」` : '主页已复位', 'success', 1800);
+        }
+    }
+
+    /* 第一次进来：把当前这个人固定成主页的人，之后聊天怎么切主页都不动 */
+    function ensureHomeOwner() {
+        if (readHomeOwner()) return;
+        try {
+            if (window.cxIsGroup && window.cxIsGroup()) return;
+        } catch (e) { }
+        const nm = (typeof settings !== 'undefined' && settings.partnerName) || '';
+        if (!nm) return;
+        try {
+            localStorage.setItem('cxHomeOwner', JSON.stringify({
+                sid: (typeof SESSION_ID !== 'undefined') ? SESSION_ID : '',
+                name: nm,
+                avatar: (settings && settings.partnerAvatar) || ''
+            }));
+        } catch (e) { }
+    }
+
+    /* 右上角三条杠：只换主页是谁，不切聊天对象 */
+    async function openSwitchMenu() {
+        const PFX = window.APP_PREFIX || 'CHAT_APP_V3_';
+        let list = [];
+        try { list = (await localforage.getItem(PFX + 'sessionList')) || []; } catch (e) { list = []; }
+        const members = (window.cxGroupMembers && window.cxGroupMembers()) || [];
+        const owner = readHomeOwner();
+        const ownerSid = owner ? owner.sid : '';
+        const memberSids = members.map(m => m.sid);
+
+        const rows = [];
+
+        for (const m of members) {
+            const av = (m.avatar || '') || await partnerAvatarOf(m.sid);
+            rows.push('<button data-own="1" data-sid="' + esc(m.sid) + '" data-name="' + esc(m.name) + '" data-avatar="' + esc(av) + '" class="hs-sw-row' + (m.sid === ownerSid ? ' is-on' : '') + '">'
+                + (av ? '<img class="hs-sw-av" src="' + esc(av) + '" alt="">' : '<span class="hs-sw-ph"><i class="fas fa-user"></i></span>')
+                + '<b>' + esc(m.name) + '</b>'
+                + (m.sid === ownerSid ? '<i class="fas fa-check hs-sw-ok"></i>' : '')
+                + '</button>');
+        }
+
+        for (const s of list) {
+            if (!s || !s.id) continue;
+            if (memberSids.indexOf(s.id) >= 0) continue;
+            let st = null;
+            try { st = await localforage.getItem(PFX + s.id + '_chatSettings'); } catch (e) { st = null; }
+            const nm = (st && st.partnerName) || s.name || '未命名';
+            const av = (s.type === 'group') ? '' : await partnerAvatarOf(s.id);
+            rows.push('<button data-own="1" data-sid="' + esc(s.id) + '" data-name="' + esc(nm) + '" data-avatar="' + esc(av) + '" class="hs-sw-row' + (s.id === ownerSid ? ' is-on' : '') + '">'
+                + (av ? '<img class="hs-sw-av" src="' + esc(av) + '" alt="">' : '<span class="hs-sw-ph"><i class="fas ' + (s.type === 'group' ? 'fa-users' : 'fa-user') + '"></i></span>')
+                + '<b>' + esc(nm) + '</b>'
+                + (s.id === ownerSid ? '<i class="fas fa-check hs-sw-ok"></i>' : '')
+                + '</button>');
+        }
+
+        const ov = document.createElement('div');
+        ov.id = 'hs-sw-modal';
+        ov.innerHTML = '<div class="hs-sw-panel">'
+            + '<div class="hs-sw-title">主页显示谁</div>'
+            + '<div class="hs-sw-sub">只换主页上的人，聊天对象不动，也不用重新加载。</div>'
+            + rows.join('')
+            + '<button id="hs-sw-cancel" class="hs-sw-cancel">关闭</button>'
+            + '</div>';
+        document.body.appendChild(ov);
+
+        function close() { try { ov.remove(); } catch (e) { } }
+        ov.addEventListener('click', function (e) { if (e.target === ov) close(); });
+        ov.querySelector('#hs-sw-cancel').onclick = close;
+        Array.prototype.forEach.call(ov.querySelectorAll('[data-own]'), function (b) {
+            b.onclick = function () {
+                if (b.dataset.own === 'cur') setHomeOwner(null);
+                else setHomeOwner({ sid: b.dataset.sid || '', name: b.dataset.name || '', avatar: b.dataset.avatar || '' });
+                close();
+            };
+        });
+    }
 
     const QUOTES = [
         '把日子过成信，一封一封寄给你。',
@@ -55,6 +210,7 @@
     let iconTarget = null;
     let screen = null;
     let dateModal = null;
+    let nameModal = null;
     let iconModal = null;
     let bgModal = null;
     let bg = '';
@@ -472,7 +628,10 @@
                 <div class="hs-statusbar">
                     <span id="hs-clock">--:--</span>
                     <span class="hs-sb-mid">传 讯</span>
-                    <span id="hs-date-label"></span>
+                    <span class="hs-sb-right">
+                        <span id="hs-date-label"></span>
+                        <button id="hs-switch-btn" title="主页显示谁"><i class="fas fa-bars"></i></button>
+                    </span>
                 </div>
 
                 <div class="hs-widget hs-hero" id="hs-hero">
@@ -629,8 +788,21 @@
         }
     }
 
+    /* 群里先选中了谁，就开谁的手机；一个人一部，互不相干 */
+    function groupFocusSid() {
+        try {
+            if (!(window.cxIsGroup && window.cxIsGroup())) return '';
+            const m = (window.cxFocusMember && window.cxFocusMember()) || null;
+            return (m && m.sid) ? m.sid : '';
+        } catch (e) { return ''; }
+    }
+
     function openHisPhone() {
-        if (window.HisPhone && typeof window.HisPhone.open === 'function') {
+        /* 一台手机只在一个人名下：主页选的是谁就开谁的；群里刚选的人也认 */
+        const sid = groupFocusSid() || (readHomeOwner() && readHomeOwner().sid) || '';
+        if (window.HisPhone && typeof window.HisPhone.openAs === 'function' && sid) {
+            window.HisPhone.openAs(sid);
+        } else if (window.HisPhone && typeof window.HisPhone.open === 'function') {
             window.HisPhone.open();
         } else {
             showNotification('他的手机还没加载好', 'warning', 2200);
@@ -639,7 +811,10 @@
 
     /* 主页直达：他的手机 → 摸鱼 / 概率 */
     function openHisApp(app) {
-        if (window.HisPhone && typeof window.HisPhone.openApp === 'function') {
+        const sid = groupFocusSid() || (readHomeOwner() && readHomeOwner().sid) || '';
+        if (window.HisPhone && typeof window.HisPhone.openAppAs === 'function' && sid) {
+            window.HisPhone.openAppAs(app, sid);
+        } else if (window.HisPhone && typeof window.HisPhone.openApp === 'function') {
             window.HisPhone.openApp(app);
         } else {
             showNotification('他的手机还没加载好', 'warning', 2200);
@@ -651,6 +826,271 @@
         } else {
             showNotification('这个小工具还没加载好', 'warning', 2200);
         }
+    }
+
+    /* ---------------- 他的天气 ---------------- */
+    const WEATHER_STYLE_ID = 'cx-weather-style';
+    let weatherMask = null;
+
+    /* 没有手动改过时，按「谁 + 哪天」挑一个，同一天固定不变 */
+    const SKY_POOL = [
+        '晴空万里', '多云转晴', '阴天有云', '细雨蒙蒙', '清风徐徐', '雨后初晴',
+        '晴间多云', '雾气朦胧', '阳光明媚', '小雪纷飞', '微风拂面', '飘着薄云'
+    ];
+
+    /* 黑白：只留图标区分晴雨，底色一律灰阶 */
+    const SKY_STYLE = {
+        sun: { icon: 'fa-sun', bg: 'linear-gradient(160deg,#ffffff 0%,#f0f0f0 56%,#dedede 100%)', fg: '#1c1c1c', sub: 'rgba(0,0,0,.48)' },
+        cloud: { icon: 'fa-cloud-sun', bg: 'linear-gradient(160deg,#fafafa 0%,#ececec 56%,#d8d8d8 100%)', fg: '#1c1c1c', sub: 'rgba(0,0,0,.48)' },
+        rain: { icon: 'fa-cloud-showers-heavy', bg: 'linear-gradient(160deg,#f6f6f6 0%,#e4e4e4 56%,#cbcbcb 100%)', fg: '#1c1c1c', sub: 'rgba(0,0,0,.48)' },
+        snow: { icon: 'fa-snowflake', bg: 'linear-gradient(160deg,#ffffff 0%,#f2f2f2 56%,#e2e2e2 100%)', fg: '#1c1c1c', sub: 'rgba(0,0,0,.48)' },
+        night: { icon: 'fa-moon', bg: 'linear-gradient(160deg,#e8e8e8 0%,#d6d6d6 56%,#bdbdbd 100%)', fg: '#1c1c1c', sub: 'rgba(0,0,0,.5)' },
+        fog: { icon: 'fa-smog', bg: 'linear-gradient(160deg,#f7f7f7 0%,#e9e9e9 56%,#d5d5d5 100%)', fg: '#1c1c1c', sub: 'rgba(0,0,0,.48)' },
+        wind: { icon: 'fa-wind', bg: 'linear-gradient(160deg,#f4f4f4 0%,#e6e6e6 56%,#d2d2d2 100%)', fg: '#1c1c1c', sub: 'rgba(0,0,0,.48)' }
+    };
+
+    function weatherHash(str) {
+        let h = 2166136261;
+        for (let i = 0; i < str.length; i++) {
+            h ^= str.charCodeAt(i);
+            h = Math.imul(h, 16777619);
+        }
+        return Math.abs(h);
+    }
+
+    function weatherKind(text) {
+        if (/雪|霜|冰/.test(text)) return 'snow';
+        if (/雨|雷|滂沱/.test(text)) return 'rain';
+        if (/星|月|夜色/.test(text)) return 'night';
+        if (/雾|霾/.test(text)) return 'fog';
+        if (/风/.test(text)) return 'wind';
+        if (/云|阴/.test(text)) return 'cloud';
+        if (/晴|霞|夕|阳/.test(text)) return 'sun';
+        const h = new Date().getHours();
+        return (h >= 19 || h < 6) ? 'night' : 'cloud';
+    }
+
+    /* 一天只变一次：按「谁 + 哪天」定死，当天反复打开都一样 */
+    function weatherFor(name, when) {
+        const now = when ? new Date(when) : new Date();
+        const y = now.getFullYear();
+        const m = now.getMonth() + 1;
+        const d = now.getDate();
+        const seed = weatherHash('sky|' + (name || '') + '|' + y + m + d);
+
+        const td = new Date();
+        const isToday = td.getFullYear() === y && td.getMonth() + 1 === m && td.getDate() === d;
+
+        let text = '';
+        if (isToday) {
+            try { text = localStorage.getItem('customWeather_' + y + '_' + m + '_' + d) || ''; } catch (e) { }
+        }
+        if (!text) text = SKY_POOL[seed % SKY_POOL.length];
+
+        /* 先按季节给区间，再按天气词把温度掰回合理范围 */
+        let lo, hi;
+        if (m === 12 || m <= 2) { lo = -5; hi = 9; }
+        else if (m <= 5) { lo = 9; hi = 23; }
+        else if (m <= 8) { lo = 23; hi = 35; }
+        else { lo = 10; hi = 25; }
+
+        if (/雪|霜|冰/.test(text)) { lo = -8; hi = 2; }
+        else if (/雨|雷|滂沱/.test(text)) { lo = Math.max(lo, 4); hi = Math.min(hi, 27); }
+        else if (/寒|凉/.test(text)) { lo = 0; hi = 12; }
+
+        const r1 = (seed % 997) / 997;
+        const r2 = (Math.floor(seed / 128) % 991) / 991;
+        const span = 4 + Math.round(r2 * 6);          /* 当天温差 4~10 度 */
+        const mid = lo + (hi - lo) * r1;
+        let high = Math.round(mid + span * 0.45);
+        if (high > hi + 2) high = hi + 2;
+        let low = high - span;
+        if (low < lo - 2) low = lo - 2;               /* 别掉出季节范围太远，免得十二月蹦出零下十几度 */
+        if (low > high - 3) low = high - 3;
+
+        return {
+            text: text,
+            kind: weatherKind(text),
+            temp: Math.round(mid),
+            hi: high,
+            lo: low,
+            date: new Date(y, m - 1, d)
+        };
+    }
+
+    /* 今天往后 7 天 */
+    function weekWeather(name) {
+        const out = [];
+        const base = new Date();
+        for (let i = 0; i < 7; i++) {
+            out.push(weatherFor(name, new Date(base.getFullYear(), base.getMonth(), base.getDate() + i)));
+        }
+        return out;
+    }
+
+    function injectWeatherStyle() {
+        if (document.getElementById(WEATHER_STYLE_ID)) return;
+        const st = document.createElement('style');
+        st.id = WEATHER_STYLE_ID;
+        st.textContent = [
+            '.cxw-mask{position:fixed;inset:0;z-index:99998;display:none;align-items:center;justify-content:center;',
+            'background:rgba(12,12,12,.42);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);opacity:0;transition:opacity .2s ease}',
+            '.cxw-mask.on{display:flex;opacity:1}',
+            '.cxw-card{position:relative;width:min(90vw,346px);max-height:88vh;overflow-y:auto;overflow-x:hidden;border-radius:28px;padding:20px 18px 16px;text-align:center;',
+            'color:var(--cxw-fg,#1c1c1c);box-shadow:0 20px 54px rgba(0,0,0,.22);',
+            'transform:translateY(14px) scale(.96);transition:transform .28s cubic-bezier(.22,.9,.3,1)}',
+            '.cxw-card::-webkit-scrollbar{display:none}',
+            '.cxw-card{scrollbar-width:none}',
+            '.cxw-mask.on .cxw-card{transform:none}',
+            '.cxw-close{position:absolute;top:12px;right:12px;width:30px;height:30px;border:0;border-radius:50%;',
+            'background:rgba(255,255,255,.55);color:inherit;font-size:13px;display:flex;align-items:center;justify-content:center;cursor:pointer}',
+            '.cxw-close:active{transform:scale(.92)}',
+            '.cxw-top{display:flex;align-items:center;justify-content:space-between;padding-right:28px;',
+            'font-size:11.5px;letter-spacing:.05em;color:var(--cxw-sub,rgba(60,73,86,.56))}',
+            '.cxw-who{font-weight:600;letter-spacing:.07em}',
+            '.cxw-temp{display:flex;align-items:flex-start;justify-content:center;gap:2px;margin:12px 0 2px;',
+            'font-variant-numeric:tabular-nums;line-height:1}',
+            '.cxw-temp b{font-size:66px;font-weight:200;letter-spacing:-2px}',
+            '.cxw-temp i{font-style:normal;font-size:22px;font-weight:300;margin-top:7px;opacity:.72}',
+            '.cxw-sky{display:inline-flex;align-items:center;gap:7px;margin-top:2px;padding:6px 14px;border:0;border-radius:999px;',
+            'background:rgba(255,255,255,.55);color:inherit;font-size:13.5px;letter-spacing:.05em;cursor:pointer;',
+            'font-family:inherit;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}',
+            '.cxw-sky i{font-size:12px;opacity:.85}',
+            '.cxw-sky:active{transform:scale(.97)}',
+            '.cxw-range{display:flex;align-items:center;justify-content:center;gap:10px;margin-top:9px;',
+            'font-size:12px;letter-spacing:.04em;color:var(--cxw-sub,rgba(0,0,0,.5));font-variant-numeric:tabular-nums}',
+            '.cxw-range i{width:1px;height:9px;background:currentColor;opacity:.4}',
+            '.cxw-week{margin-top:18px;padding-top:14px;border-top:1px solid rgba(0,0,0,.09);display:flex;align-items:stretch;gap:0}',
+            '.cxw-day{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:6px;',
+            'padding:0;color:var(--cxw-fg,#1c1c1c)}',
+            '.cxw-day-n{opacity:.74;font-size:11.5px;letter-spacing:.02em;line-height:1;white-space:nowrap}',
+            '.cxw-day i{font-size:14px;opacity:.8;line-height:1;margin:1px 0}',
+            '.cxw-day-h{font-size:13px;opacity:.96;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.2px;white-space:nowrap}',
+            '.cxw-day-l{font-size:11px;opacity:.5;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.2px;white-space:nowrap}',
+            '.cxw-day.is-today .cxw-day-n{opacity:1;font-weight:600}',
+            '.cxw-day.is-today .cxw-day-h{font-weight:600}',
+            '.cxw-hint{margin-top:15px;font-size:10px;letter-spacing:.1em;color:var(--cxw-sub,rgba(0,0,0,.5));opacity:.8}',
+            '#cxw-input{width:132px;border:0;border-bottom:1px solid currentColor;background:transparent;color:inherit;',
+            'font-size:17px;text-align:center;outline:none;font-family:inherit;letter-spacing:.05em}'
+        ].join('');
+        document.head.appendChild(st);
+    }
+
+    function weatherOwnerName() {
+        const owner = readHomeOwner();
+        const mem = (window.cxFocusMember && window.cxFocusMember()) || null;
+        return (owner && owner.name) || (mem && mem.name) || settings.partnerName || '梦角';
+    }
+
+    function renderWeather() {
+        if (!weatherMask) return;
+        const name = weatherOwnerName();
+        const w = weatherFor(name);
+        const sk = SKY_STYLE[w.kind] || SKY_STYLE.cloud;
+        const now = new Date();
+        const wk = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][now.getDay()];
+
+        const card = document.getElementById('cxw-card');
+        if (card) {
+            card.style.background = sk.bg;
+            card.style.setProperty('--cxw-fg', sk.fg);
+            card.style.setProperty('--cxw-sub', sk.sub);
+        }
+        const who = document.getElementById('cxw-who');
+        const date = document.getElementById('cxw-date');
+        const num = document.getElementById('cxw-num');
+        const ic = document.getElementById('cxw-ic');
+        const text = document.getElementById('cxw-text');
+        if (who) who.textContent = name + ' 那边的天气';
+        if (date) date.textContent = (now.getMonth() + 1) + '月' + now.getDate() + '日 ' + wk;
+        if (num) num.textContent = w.temp;
+        if (ic) ic.className = 'fas ' + sk.icon;
+        if (text) text.textContent = w.text;
+
+        const range = document.getElementById('cxw-range');
+        if (range) {
+            range.innerHTML = '<span>最高 ' + w.hi + '°</span><i></i><span>最低 ' + w.lo + '°</span>';
+        }
+
+        const week = document.getElementById('cxw-week');
+        if (week) {
+            const WD = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+            week.innerHTML = weekWeather(name).map(function (d, i) {
+                const s2 = SKY_STYLE[d.kind] || SKY_STYLE.cloud;
+                return '<div class="cxw-day' + (i === 0 ? ' is-today' : '') + '">'
+                    + '<span class="cxw-day-n">' + (i === 0 ? '今天' : WD[d.date.getDay()]) + '</span>'
+                    + '<i class="fas ' + s2.icon + '"></i>'
+                    + '<span class="cxw-day-h">' + d.hi + '°</span>'
+                    + '<span class="cxw-day-l">' + d.lo + '°</span>'
+                    + '</div>';
+            }).join('');
+        }
+    }
+
+    function closeWeather() {
+        if (!weatherMask) return;
+        weatherMask.classList.remove('on');
+        setTimeout(() => { if (weatherMask) weatherMask.style.display = 'none'; }, 200);
+    }
+
+    function editWeather() {
+        const box = document.getElementById('cxw-sky');
+        if (!box || box.querySelector('input')) return;
+        const cur = (document.getElementById('cxw-text') || {}).textContent || '';
+        const old = box.innerHTML;
+        box.innerHTML = '<input id="cxw-input" maxlength="12" value="' + esc(cur) + '">';
+        const inp = document.getElementById('cxw-input');
+        if (!inp) { box.innerHTML = old; return; }
+        inp.focus();
+        inp.select();
+        let done = false;
+        const finish = (save) => {
+            if (done) return;
+            done = true;
+            const v = (inp.value || '').trim();
+            if (save && v) {
+                const now = new Date();
+                try {
+                    localStorage.setItem('customWeather_' + now.getFullYear() + '_' + (now.getMonth() + 1) + '_' + now.getDate(), v);
+                } catch (e) { }
+            }
+            box.innerHTML = old;
+            renderWeather();
+        };
+        inp.addEventListener('blur', () => finish(true));
+        inp.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+            else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+        });
+    }
+
+    function openWeather() {
+        injectWeatherStyle();
+        if (!weatherMask) {
+            weatherMask = document.createElement('div');
+            weatherMask.className = 'cxw-mask';
+            weatherMask.id = 'cxw-mask';
+            weatherMask.innerHTML = [
+                '<div class="cxw-card" id="cxw-card">',
+                '<button class="cxw-close" id="cxw-close" aria-label="关闭"><i class="fas fa-xmark"></i></button>',
+                '<div class="cxw-top"><span class="cxw-who" id="cxw-who"></span><span class="cxw-date" id="cxw-date"></span></div>',
+                '<div class="cxw-temp"><b id="cxw-num">--</b><i>°</i></div>',
+                '<button class="cxw-sky" id="cxw-sky"><i class="fas fa-cloud" id="cxw-ic"></i><span id="cxw-text"></span></button>',
+                '<div class="cxw-range" id="cxw-range"></div>',
+                '<div class="cxw-week" id="cxw-week"></div>',
+                '<div class="cxw-hint">点天气可以改</div>',
+                '</div>'
+            ].join('');
+            document.body.appendChild(weatherMask);
+            weatherMask.addEventListener('click', (e) => { if (e.target === weatherMask) closeWeather(); });
+            const cb = weatherMask.querySelector('#cxw-close');
+            if (cb) cb.addEventListener('click', closeWeather);
+            const sky = weatherMask.querySelector('#cxw-sky');
+            if (sky) sky.addEventListener('click', editWeather);
+        }
+        renderWeather();
+        weatherMask.style.display = 'flex';
+        requestAnimationFrame(() => { if (weatherMask) weatherMask.classList.add('on'); });
     }
 
     /* ---------------- 头像组件的背景 ---------------- */
@@ -838,7 +1278,10 @@
 
     function renderHero() {
         const meAvatar = domAvatar('my-avatar') || settings.myAvatar || '';
-        const taAvatar = domAvatar('partner-avatar') || settings.partnerAvatar || '';
+        const owner = readHomeOwner();
+        const focusMem = (window.cxFocusMember && window.cxFocusMember()) || null;
+        /* 主页换成了谁，头像就跟着谁；那个人没有头像就留空位，绝不借用别人的脸 */
+        const taAvatar = owner ? (owner.avatar || '') : ((focusMem && focusMem.avatar) || domAvatar('partner-avatar') || settings.partnerAvatar || '');
 
         const meBox = document.getElementById('hs-avatar-me');
         const taBox = document.getElementById('hs-avatar-ta');
@@ -848,7 +1291,7 @@
         const nameMe = document.getElementById('hs-name-me');
         const nameTa = document.getElementById('hs-name-ta');
         if (nameMe) nameMe.textContent = settings.myName || '我';
-        if (nameTa) nameTa.textContent = settings.partnerName || '梦角';
+        if (nameTa) nameTa.textContent = owner ? owner.name : (focusMem ? focusMem.name : (settings.partnerName || '梦角'));
 
         const num = document.getElementById('hs-days-num');
         if (num) num.textContent = daysTogether();
@@ -861,6 +1304,9 @@
 
         const quote = document.getElementById('hs-quote');
         if (quote) quote.textContent = QUOTES[Math.floor(Math.random() * QUOTES.length)];
+
+        /* 换过人但头像还没落到手：补一次，补到就会自己重画 */
+        healOwnerAvatar();
     }
 
     function tickClock() {
@@ -981,6 +1427,66 @@
 
     function closeDateModal() {
         if (dateModal) dateModal.classList.add('hs-hidden');
+    }
+
+    /* ---------------- 我的名字 ---------------- */
+    function buildNameModal() {
+        if (nameModal) return nameModal;
+        nameModal = document.createElement('div');
+        nameModal.className = 'hs-modal hs-hidden';
+        nameModal.id = 'hs-name-modal';
+        nameModal.innerHTML = `
+            <div class="hs-modal-card">
+                <div class="hs-modal-title">我叫什么</div>
+                <div class="hs-modal-desc">这是主页上「我」这一边的名字，聊天里也跟着一起改。</div>
+                <input type="text" class="hs-date-input" id="hs-name-input" maxlength="16" placeholder="写个名字">
+                <div class="hs-modal-actions">
+                    <button class="hs-btn" id="hs-name-cancel">取消</button>
+                    <button class="hs-btn hs-btn-primary" id="hs-name-save">保存</button>
+                </div>
+            </div>`;
+        document.body.appendChild(nameModal);
+
+        nameModal.addEventListener('click', (e) => { if (e.target === nameModal) closeNameModal(); });
+        document.getElementById('hs-name-cancel').addEventListener('click', closeNameModal);
+        document.getElementById('hs-name-save').addEventListener('click', saveNameModal);
+        document.getElementById('hs-name-input').addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') { e.preventDefault(); saveNameModal(); }
+        });
+        return nameModal;
+    }
+
+    function openNameModal() {
+        buildNameModal();
+        const input = document.getElementById('hs-name-input');
+        if (input) {
+            input.value = (typeof settings !== 'undefined' && settings.myName) || '';
+            input.placeholder = (typeof settings !== 'undefined' && settings.myName) || '我';
+        }
+        nameModal.classList.remove('hs-hidden');
+        setTimeout(() => { try { input.focus(); input.select(); } catch (e) { } }, 60);
+    }
+
+    function closeNameModal() {
+        if (nameModal) nameModal.classList.add('hs-hidden');
+    }
+
+    function saveNameModal() {
+        const input = document.getElementById('hs-name-input');
+        const val = input ? input.value.trim() : '';
+        if (!val) {
+            showNotification('名字别空着', 'warning', 1800);
+            return;
+        }
+        try {
+            settings.myName = val;
+            if (typeof throttledSaveData === 'function') throttledSaveData();
+            else if (typeof saveData === 'function') saveData();
+        } catch (e) { console.warn('[home] 保存名字失败', e); }
+        try { if (typeof updateUI === 'function') updateUI(); } catch (e) { }
+        renderHero();
+        closeNameModal();
+        showNotification('名字改好了', 'success', 1600);
     }
 
     /* ---------------- 图标设置 ---------------- */
@@ -1143,6 +1649,9 @@
     }
 
     function bind() {
+        const swBtn = document.getElementById('hs-switch-btn');
+        if (swBtn) swBtn.addEventListener('click', () => { openSwitchMenu(); });
+
         const grid = document.getElementById('hs-pager');
         grid.addEventListener('click', (e) => {
             if (longPressFired) { longPressFired = false; return; }
@@ -1150,7 +1659,10 @@
             if (!btn) return;
             const app = APPS.find(a => a.key === btn.dataset.app);
             if (app) {
-                try { app.action(); } catch (err) { console.error('[home] 打开失败', err); }
+                try {
+                    const r = app.action();
+                    if (r && typeof r.catch === 'function') r.catch(err => console.error('[home] 打开失败', err));
+                } catch (err) { console.error('[home] 打开失败', err); }
             }
         });
 
@@ -1204,7 +1716,7 @@
         if (hero) {
             let heroTimer = null;
             hero.addEventListener('pointerdown', (e) => {
-                if (e.target.closest('#hs-days-btn, .hs-avatar')) return;
+                if (e.target.closest('#hs-days-btn, .hs-avatar, .hs-names')) return;
                 if (heroTimer) clearTimeout(heroTimer);
                 heroTimer = setTimeout(() => {
                     heroTimer = null;
@@ -1231,6 +1743,14 @@
 
         const daysBtn = document.getElementById('hs-days-btn');
         if (daysBtn) daysBtn.addEventListener('click', openDateModal);
+
+        // 名字：点「我」改自己的名字
+        const nameMeEl = document.getElementById('hs-name-me');
+        if (nameMeEl) {
+            nameMeEl.classList.add('hs-name-editable');
+            nameMeEl.title = '点一下改我的名字';
+            nameMeEl.addEventListener('click', openNameModal);
+        }
 
         // 头像：点一下走原来的头像上传弹窗
         const meBox = document.getElementById('hs-avatar-me');
@@ -1282,6 +1802,7 @@
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') {
                 closeDateModal();
+                closeNameModal();
                 closeIconModal();
                 closeBgModal();
                 closeHeroBgModal();
@@ -1341,6 +1862,7 @@
         build();
         applyBg();
         applyHeroBg();
+        ensureHomeOwner();
         renderHero();
         setPage(1);
         watchAvatars();
@@ -1359,21 +1881,10 @@
         show,
         hide,
         refresh: renderHero,
-        // 切换会话后：起始日等是按会话存的，必须重新读
+        /* 切聊天对象不再动主页：主页是谁只由右上角三条杠决定 */
         refreshSession: async () => {
-            togetherDate = '';
-            await loadDate();
-            loadIcons();
-            loadBg();
-            loadHeroBg();
-            applyBg();
-            applyHeroBg();
-            renderGrid();
+            ensureHomeOwner();
             renderHero();
-            setPage(1);
-            watchAvatars();
-            tickClock();
-            refreshWidgets();
         },
         bindHeaderButton: ensureHeaderButton
     };

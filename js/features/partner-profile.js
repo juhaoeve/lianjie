@@ -31,17 +31,15 @@
     const PFX = () => (window.APP_PREFIX || 'CHAT_APP_V3_');
 
     function sidNow() {
-        try { return SESSION_ID || ''; } catch (e) { return ''; }
+        /* 主页显示谁，档案就是谁的 */
+        try { return (window.cxViewSid ? window.cxViewSid() : (SESSION_ID || '')); } catch (e) { return ''; }
     }
 
     function storeKey() {
         return PFX() + sidNow() + '_partnerProfile';
     }
 
-    function partnerName() {
-        try { return (typeof settings !== 'undefined' && settings.partnerName) || '梦角'; }
-        catch (e) { return '梦角'; }
-    }
+    function partnerName() { return (window.cxViewName ? window.cxViewName('梦角') : (typeof settings !== 'undefined' && settings.partnerName || '梦角')); }
 
     function load() {
         let raw = {};

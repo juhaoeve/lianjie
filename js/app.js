@@ -83,10 +83,16 @@ document.addEventListener('DOMContentLoaded', async () => {
             await safeAwait(initHomeScreen());
         }
         
-        await Promise.allSettled([
-            safeAwait(initializeRandomUI?.()),
-            safeAwait(initMusicPlayer?.())
-        ]);
+        /* 首屏该画的东西已经画完，先把界面交出去；剩下的后台跑 */
+        setTimeout(hideWelcomeScreen, skipSplash ? 0 : 3500);
+        try { document.body.setAttribute('data-cx-ready', '1'); } catch (e) { }
+
+        setTimeout(() => {
+            Promise.allSettled([
+                safeAwait(initializeRandomUI?.()),
+                safeAwait(initMusicPlayer?.())
+            ]);
+        }, 60);
 
         setInterval(checkStatusChange, 60000);
 
@@ -108,8 +114,6 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
 
         updateLoader('连接成功，欢迎回来。', '100%');
-        setTimeout(hideWelcomeScreen, skipSplash ? 0 : 3500);
-        try { document.body.setAttribute('data-cx-ready', '1'); } catch (e) { }
 
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'hidden') {

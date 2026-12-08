@@ -68,13 +68,16 @@
             Promise.all([pTa, pMe]).then(v => {
                 avatarCache.ta = v[0] || '';
                 avatarCache.me = v[1] || '';
+                paintCover();
                 renderList();
             }).catch(() => { });
         } catch (e) { }
     }
 
     function nameOf(author) {
-        return author === 'ta' ? (settings.partnerName || '梦角') : (settings.myName || '我');
+        return author === 'ta'
+            ? (window.cxPartnerName ? window.cxPartnerName('梦角') : (settings.partnerName || '梦角'))
+            : (settings.myName || '我');
     }
 
     /* 共用朋友圈之后，每条动态 / 留言都带自己的署名，不再只有「我」和「TA」两种身份 */
@@ -201,6 +204,16 @@
         sheet.className = 'mm-hidden';
         sheet.innerHTML = `
             <div class="mm-panel">
+                <div class="mm-cover" id="mm-cover">
+                    <div class="mm-cover-img" id="mm-cover-img"></div>
+                    <div class="mm-cover-fade"></div>
+                    <div class="mm-cover-me">
+                        <div class="mm-cover-sign" id="mm-cover-sign"></div>
+                        <div class="mm-cover-name" id="mm-cover-name">我</div>
+                        <div class="mm-cover-av" id="mm-cover-av"><i class="fas fa-user"></i></div>
+                    </div>
+                </div>
+                <input type="file" id="mm-cover-file" accept="image/*" style="display:none">
                 <div class="mm-header">
                     <div class="mm-title">朋友圈</div>
                     <button class="mm-close" id="mm-close-btn" title="关闭"><i class="fas fa-times"></i></button>
@@ -220,6 +233,157 @@
             </div>`;
         document.body.appendChild(sheet);
         return sheet;
+    }
+
+    /* 顶上那块：封面（长按可换）、头像、名字、个性签名 */
+    function coverShareKey() { return (window.APP_PREFIX || 'CHAT_APP_V3_') + 'SHARED_home_moments_cover'; }
+    function signShareKey() { return (window.APP_PREFIX || 'CHAT_APP_V3_') + 'SHARED_home_moments_sign'; }
+
+    function paintSign() {
+        const el = document.getElementById('mm-cover-sign');
+        if (!el) return;
+        let v = '';
+        try { v = localStorage.getItem(signShareKey()) || ''; } catch (e) { }
+        el.textContent = v;
+    }
+
+    async function paintCoverBg() {
+        const bg = document.getElementById('mm-cover-img');
+        if (!bg) return;
+        const put = (v) => {
+            if (typeof v !== 'string' || !v) return false;
+            if (/^data:image/.test(v)) { bg.style.backgroundImage = 'url("' + v + '")'; return true; }
+            if (/url\(|linear-gradient|radial-gradient/.test(v)) { bg.style.background = v; return true; }
+            return false;
+        };
+        const PFX = window.APP_PREFIX || 'CHAT_APP_V3_';
+        /* 1. 自己长按换过的那张 */
+        try {
+            const own = await localforage.getItem(coverShareKey());
+            if (put(own)) return;
+        } catch (e) { }
+        try { const ls = localStorage.getItem(coverShareKey()); if (put(ls)) return; } catch (e) { }
+        /* 2. 没换过就跟主页封面走 */
+        for (const k of ['homeHeroBg', 'homeHeroBg_big', 'homeBg', 'homeBg_big']) {
+            try {
+                const v = await localforage.getItem(PFX + 'SHARED_' + k);
+                if (put(v)) return;
+            } catch (e) { }
+        }
+    }
+
+    function paintCover() {
+        const nm = document.getElementById('mm-cover-name');
+        if (nm) nm.textContent = myLabel();
+
+        const av = document.getElementById('mm-cover-av');
+        if (av) {
+            const src = avatarOf('me');
+            av.innerHTML = src ? `<img src="${esc(src)}" alt="">` : '<i class="fas fa-user"></i>';
+        }
+
+        paintSign();
+        paintCoverBg();
+    }
+
+    /* 长按封面：换一张 */
+    function pickCover() {
+        const inp = document.getElementById('mm-cover-file');
+        if (!inp) return;
+        inp.value = '';
+        inp.onchange = async () => {
+            const f = inp.files && inp.files[0];
+            if (!f) return;
+            try {
+                const b64 = await optimizeImage(f, 1400, 0.82);
+                if (!b64) return;
+                try { await localforage.setItem(coverShareKey(), b64); } catch (e) { }
+                try { localStorage.setItem(coverShareKey(), b64); } catch (e) { }
+                const bg = document.getElementById('mm-cover-img');
+                if (bg) bg.style.backgroundImage = 'url("' + b64 + '")';
+                try { showNotification('封面换好了', 'success', 1600); } catch (e) { }
+            } catch (e) {
+                console.warn('[moments] 换封面失败', e);
+            }
+        };
+        inp.click();
+    }
+
+    /* 长按 / 右键 / 双击都先弹一个极简小条。
+       原因：iOS 不允许在定时器回调里直接打开文件选择，必须借一次真实点击，
+       否则长按看起来毫无反应。 */
+    function askCover() {
+        const old = document.getElementById('mm-cover-ask');
+        if (old) { old.remove(); return; }
+        const box = document.createElement('div');
+        box.id = 'mm-cover-ask';
+        box.innerHTML = '<button type="button" data-act="pick">更换封面</button>' +
+            '<button type="button" data-act="cancel">取消</button>';
+        (sheet || document.body).appendChild(box);
+        box.addEventListener('click', (e) => {
+            const b = e.target.closest('[data-act]');
+            if (!b) return;
+            const act = b.dataset.act;
+            box.remove();
+            if (act === 'pick') pickCover();
+        });
+    }
+
+    function bindCover() {
+        const coverEl = document.getElementById('mm-cover');
+        if (!coverEl || coverEl.dataset.bound) return;
+        coverEl.dataset.bound = '1';
+
+        let lp = null;
+        const clearLp = () => { if (lp) { clearTimeout(lp); lp = null; } };
+        const startLp = (e) => {
+            const t = e.target;
+            if (!t || !t.tagName) return;
+            if (t.closest && (t.closest('#mm-cover-av') || t.closest('#mm-cover-sign') || t.closest('#mm-cover-ask'))) return;
+            if (t.tagName === 'INPUT' || t.tagName === 'BUTTON') return;
+            clearLp();
+            lp = setTimeout(() => { lp = null; askCover(); }, 420);
+        };
+        coverEl.addEventListener('pointerdown', startLp);
+        coverEl.addEventListener('touchstart', startLp, { passive: true });
+        ['pointerup', 'pointercancel', 'pointerleave', 'touchend', 'touchcancel'].forEach(ev => {
+            coverEl.addEventListener(ev, clearLp, { passive: true });
+        });
+        coverEl.addEventListener('contextmenu', (e) => { e.preventDefault(); askCover(); });
+        coverEl.addEventListener('dblclick', (e) => { e.preventDefault(); askCover(); });
+
+        const signEl = document.getElementById('mm-cover-sign');
+        if (signEl) signEl.addEventListener('click', editSign);
+    }
+
+    /* 点签名：就地改 */
+    function editSign() {
+        const el = document.getElementById('mm-cover-sign');
+        if (!el || el.querySelector('input')) return;
+        const cur = el.textContent || '';
+        el.innerHTML = '<input id="mm-sign-input" maxlength="40" value="' + esc(cur) + '" placeholder="写一句个性签名">';
+        const inp = document.getElementById('mm-sign-input');
+        if (!inp) { el.textContent = cur; return; }
+        inp.focus();
+        inp.select();
+        let done = false;
+        const finish = (save) => {
+            if (done) return;
+            done = true;
+            if (save) {
+                const v = (inp.value || '').trim().slice(0, 40);
+                try { localStorage.setItem(signShareKey(), v); } catch (e) { }
+                try { if (window.localforage) localforage.setItem(signShareKey(), v); } catch (e) { }
+            }
+            el.innerHTML = '';
+            paintSign();
+        };
+        inp.addEventListener('blur', () => finish(true));
+        inp.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+            else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+        });
+        inp.addEventListener('pointerdown', (e) => e.stopPropagation());
     }
 
     function renderList() {
@@ -617,9 +781,11 @@
     async function open() {
         buildSheet();
         bindOnce();
+        bindCover();
         /* 先把所有梦角的名字和头像拿回来，列表里才认得出是谁发的 */
         try { if (window.CxShared) await CxShared.peers(); } catch (e) { }
         await load();
+        paintCover();
         renderList();
         loadAvatars();
         renderThumbs();
@@ -649,6 +815,7 @@
         const isOpen = sheet && !sheet.classList.contains('mm-hidden');
         if (isOpen) {
             load().then(() => {
+                paintCover();
                 renderList();
                 renderThumbs();
                 refreshSendState();
@@ -658,7 +825,7 @@
     window.MomentsFeature = {
         open,
         close,
-        refresh: () => { renderList(); },
+        refresh: () => { paintCover(); renderList(); },
         taPost,
         taComment,
         startAi

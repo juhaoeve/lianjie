@@ -40,9 +40,7 @@
         })[c]);
     }
 
-    function partnerName() {
-        try { return (typeof settings !== 'undefined' && settings.partnerName) || '对方'; } catch (e) { return '对方'; }
-    }
+    function partnerName() { return (window.cxPartnerName ? window.cxPartnerName('对方') : (typeof settings !== 'undefined' && settings.partnerName || '对方')); }
 
     function sessionReady() {
         try { if (typeof SESSION_ID !== 'undefined' && SESSION_ID) return true; } catch (e) { }
@@ -488,6 +486,7 @@
     /* ---------- 挂按钮 ---------- */
     function mount() {
         if (document.getElementById('yellow-btn')) return true;
+        /* 群里也挂上：点的时候先问这次罚谁（utils.js 里统一拦） */
         const host = document.getElementById('input-tools') || document.querySelector('.input-area');
         if (!host) return false;
         const b = document.createElement('button');

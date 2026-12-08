@@ -70,6 +70,29 @@
 
     function round2(n) { return Number((Number(n) || 0).toFixed(2)); }
 
+    function applyGroupMode() {
+        /* 群聊里没有「对方」这个人：对方余额、他的收支标签都不出现 */
+        const isGrp = !!(window.cxIsGroup && window.cxIsGroup());
+        const taCard = document.getElementById('wx-bal-card-ta');
+        const meCard = document.getElementById('wx-bal-card-me');
+        const tagEntry = document.getElementById('wx-tag-entry');
+        if (taCard) taCard.style.display = isGrp ? 'none' : '';
+        if (meCard) meCard.style.flex = isGrp ? '1 1 100%' : '';
+        if (tagEntry) tagEntry.style.display = isGrp ? 'none' : '';
+
+        /* 零花钱 / 私房钱 / 亲密付都是"对着某一个人"的操作，群里整格收掉 */
+        const personOnly = ['pocket', 'stash', 'intimate'];
+        personOnly.forEach(function (kind) {
+            const tile = sheet && sheet.querySelector('.wx-tile[data-kind="' + kind + '"]');
+            if (tile) tile.style.display = isGrp ? 'none' : '';
+        });
+        if (isGrp) {
+            const activeTile = sheet && sheet.querySelector('.wx-tile.active');
+            const activeKind = activeTile ? activeTile.getAttribute('data-kind') : '';
+            if (personOnly.indexOf(activeKind) !== -1) switchKind('transfer');
+        }
+    }
+
     function renderBal() {
         const b = getBal();
         const me = document.getElementById('wx-bal-me');
@@ -82,6 +105,7 @@
         if (taCard) taCard.classList.toggle('wx-low', b.ta < 20);
         const st = document.getElementById('wx-stash-num');
         if (st) st.textContent = money(b.secret);
+        applyGroupMode();
     }
 
     /* ---------- 消息工具 ---------- */
